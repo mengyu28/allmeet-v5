@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AllMeet - Cross-Timezone Meeting Scheduler</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tailwind Configuration -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom styles for a cleaner calendar look */
+        body {
+            background-color: #f7f9fb;
+            font-family: 'Inter', sans-serif;
+        }
+        .container-card {
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        }
+        .slot-card {
+            transition: all 0.3s ease;
+            border-left: 5px solid;
+        }
+        .rsvp-button {
+            transition: all 0.15s ease;
+        }
+        .rsvp-button:hover:not(:disabled) {
+            transform: translateY(-1px);
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+        .rsvp-button:disabled {
+            cursor: not-allowed;
+            opacity: 0.7;
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8 min-h-screen">
+
+    <div id="app" class="max-w-4xl mx-auto">
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl sm:text-4xl font-extrabold text-gray-800 mb-2">AllMeet</h1>
+            <p class="text-lg text-gray-600">Cross-Timezone Meeting Synchronization Tool</p>
+            <p class="text-sm text-yellow-600 mt-2">
+                <span class="font-semibold">Your User ID (for attendance):</span> <span id="user-id-display">Loading...</span>
+            </p>
+        </header>
+
+        <!-- Loading Indicator -->
+        <div id="loading-spinner" class="text-center p-8">
+            <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-indigo-500 inline-block" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            <span class="text-gray-600">Initializing application...</span>
+        </div>
+
+        <!-- Error Message -->
+        <div id="error-message" class="hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative mb-6" role="alert">
+            <strong class="font-bold">Error:</strong>
+            <span id="error-text" class="block sm:inline"></span>
+        </div>
+
+        <!-- Host Input Form (Only visible when no data is set, or host clicks edit) 
+             *** REMAINS HIDDEN BY DEFAULT, SHOWN BY JS OR TOGGLE BUTTON ***
+        -->
+        <div id="setup-section" class="bg-white p-6 rounded-xl container-card shadow-lg mb-8 border-t-4 border-indigo-500 hidden">
+            <h2 class="text-2xl font-semibold text-gray-800 mb-4 border-b pb-2">Set Meeting Times (Host)</h2>
+            <form id="schedule-form" class="space-y-4">
+                 <div>
+                    <label for="meeting-title" class="block text-sm font-medium text-gray-700 mb-1">Meeting Title</label>
+                    <input type="text" id="meeting-title" required placeholder="e.g., Q3 Planning Sync" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                </div>
+                <div>
+                    <label for="slot1-time" class="block text-sm font-medium text-gray-700 mb-1">Time Slot 1 (Your Local Time)</label>
+                    <input type="datetime-local" id="slot1-time" required class="w-full p-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                </div>
+                <div>
+                    <label for="slot2-time" class="block text-sm font-medium text-gray-700 mb-1">Time Slot 2 (Your Local Time)</label>
+                    <input type="datetime-local" id="slot2-time" required class="w-full p-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                </div>
+                <button type="submit" id="save-button" class="w-full bg-indigo-600 text-white p-3 rounded-lg font-semibold hover:bg-indigo-700 transition duration-150 shadow-md">
+                    Save & Sync Times
+                </button>
+            </form>
+        </div>
+
+        <!-- Meeting Time Display Section -->
+        <div id="display-section" class="bg-white p-6 rounded-xl container-card shadow-lg">
+            <div class="flex justify-between items-center mb-4 border-b pb-2">
+                <h2 id="meeting-display-title" class="text-2xl font-semibold text-gray-800">Synced Meeting Options (Your Local Time)</h2>
+                <!-- Host Toggle Button -->
+                <button id="toggle-setup-button" class="text-indigo-600 hover:text-indigo-800 text-sm font-medium focus:outline-none hidden">
+                    [Edit Times]
+                </button>
+            </div>
+            
+            <div id="schedule-display" class="space-y-4">
+                <p id="no-slots-message" class="text-gray-500 italic hidden">No meeting times have been set yet. Please ask the host to fill out the form above.</p>
+                <!-- Dynamic Slot Cards will go here -->
+            </div>
+            <p class="text-sm text-gray-500 mt-6 pt-4 border-t">
+                <span class="font-semibold">Note:</span> Clicking "Add to Google Calendar" saves the event to your personal calendar. Clicking "I'm Attending" records your interest and updates the participation count below.
+            </p>
+        </div>
+
+    </div>
+
+    <!-- Firebase SDKs - V8 NAMESPACED API -->
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+
+    <script>
+        // Use a mock configuration for GitHub Pages, as the environment variables are not available.
+        const MOCK_FIREBASE_CONFIG = {
+            apiKey: "AIzaSyC_PLACEHOLDER_FOR_GITHUB", 
+            authDomain: "PROJECT_ID.firebaseapp.com",
+            projectId: "allmeet-project-placeholder" 
+        };
+        
+        // Safely access the injected variables from the window object
+        const INJECTED_FIREBASE_CONFIG = window.__firebase_config;
+        const INJECTED_AUTH_TOKEN = window.__initial_auth_token;
+
+        // Define local variables for use in the application logic
+        const FIREBASE_CONFIG_STRING = typeof INJECTED_FIREBASE_CONFIG !== 'undefined' 
+                                   ? INJECTED_FIREBASE_CONFIG
+                                   : JSON.stringify(MOCK_FIREBASE_CONFIG);
+                                   
+        const INITIAL_AUTH_TOKEN = typeof INJECTED_AUTH_TOKEN !== 'undefined' 
+                                   ? INJECTED_AUTH_TOKEN
+                                   : null;
+                                   
+        // Global Variables
+        let db;
+        let auth;
+        let userId;
+        let meetingConfig = null;
+        let rsvpData = {}; // Tracks all user RSVPs: { slotId: count, isCurrentUserAttending: boolean }
+
+        // Firestore Path Constants
+        // The __app_id variable is a standard variable that should be accessible globally.
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'allmeet-scheduler-app';
+        // V8 path structure for document (fixed_slots/config)
+        const MEETING_SLOTS_DOC_PATH = `/artifacts/${appId}/public/data/allmeet_schedule/fixed_slots/config`;
+        const RSVP_COLLECTION_PATH = `/artifacts/${appId}/public/data/allmeet_rsvps`;
+
+        // UI Elements
+        const loadingSpinner = document.getElementById('loading-spinner');
+        const setupSection = document.getElementById('setup-section');
+        const displaySection = document.getElementById('display-section');
+        const scheduleForm = document.getElementById('schedule-form');
+        const scheduleDisplay = document.getElementById('schedule-display');
+        const noSlotsMessage = document.getElementById('no-slots-message');
+        const userIdDisplay = document.getElementById('user-id-display');
+        const errorMessage = document.getElementById('error-message');
+        const errorText = document.getElementById('error-text');
+        const meetingDisplayTitle = document.getElementById('meeting-display-title');
+        const toggleSetupButton = document.getElementById('toggle-setup-button'); // New UI element
+        
+        // Helper function for showing errors
+        function showError(message) {
+            errorText.textContent = message;
+            errorMessage.classList.remove('hidden');
+            loadingSpinner.classList.add('hidden');
+        }
+        
+        /**
+         * 0. Setup Toggle Listener for Host
+         */
+        function setupHostToggle() {
+            toggleSetupButton.classList.remove('hidden'); // Show the toggle button
+            
+            // Add click listener to show/hide the setup form
+            toggleSetupButton.addEventListener('click', () => {
+                const isHidden = setupSection.classList.contains('hidden');
+                
+                if (isHidden) {
+                    // Show form and populate with current data (for editing)
+                    setupSection.classList.remove('hidden');
+                    if (meetingConfig) {
+                        document.getElementById('meeting-title').value = meetingConfig.title || '';
+                        // ISO strings are safe to put directly into datetime-local inputs
+                        document.getElementById('slot1-time').value = (new Date(meetingConfig.slot1.iso).toISOString()).substring(0, 16);
+                        document.getElementById('slot2-time').value = (new Date(meetingConfig.slot2.iso).toISOString()).substring(0, 16);
+                    }
+                    toggleSetupButton.textContent = "[Hide Editor]";
+                } else {
+                    // Hide form
+                    setupSection.classList.add('hidden');
+                    toggleSetupButton.textContent = "[Edit Times]";
+                }
+            });
+        }
+
+        /**
+         * 1. Initialize Firebase and Authentication (V8 Syntax)
+         */
+        async function initFirebase() {
+            // V8 setLogLevel is on the firestore namespace
+            if (typeof firebase !== 'undefined' && typeof firebase.firestore !== 'undefined' && typeof firebase.firestore.setLogLevel === 'function') {
+                firebase.firestore.setLogLevel('debug');
+            } else {
+                console.warn("Firebase SDK (V8) is loading, setLogLevel will be attempted.");
+            }
+            
+            try {
+                // Parse the configuration, using the corrected local variable
+                const firebaseConfig = JSON.parse(FIREBASE_CONFIG_STRING);
+                if (!firebaseConfig || !firebaseConfig.projectId || firebaseConfig.projectId === "allmeet-project-placeholder") {
+                    // Show a warning but allow initialization with a mock config on GitHub Pages
+                    console.warn("Using placeholder Firebase configuration. Data persistence may not work.");
+                }
+
+                // V8 Initialization (using namespace)
+                const app = firebase.initializeApp(firebaseConfig);
+                db = app.firestore(); // V8 firestore
+                auth = app.auth();     // V8 auth
+
+                // Authentication
+                
+                if (INITIAL_AUTH_TOKEN) { // Use the corrected local variable
+                    await auth.signInWithCustomToken(INITIAL_AUTH_TOKEN);
+                } else {
+                    // Sign in anonymously for GitHub Pages or when token is missing
+                    await auth.signInAnonymously();
+                }
+
+                auth.onAuthStateChanged((user) => {
+                    if (user) {
+                        userId = user.uid;
+                        userIdDisplay.textContent = userId;
+                    } else {
+                        // This fallback shouldn't be hit often if sign-in is successful
+                        userId = crypto.randomUUID(); 
+                        userIdDisplay.textContent = `Anonymous (${userId.substring(0, 8)}...)`;
+                    }
+                    loadingSpinner.classList.add('hidden');
+                    // Setup listeners only after auth state is determined
+                    setupHostToggle(); // Initialize the toggle for host editing
+                    setupFormListener();
+                    setupFirestoreListeners();
+                });
+
+            } catch (err) {
+                console.error("Firebase Initialization Failed:", err);
+                showError(`Application initialization failed: ${err.message}`);
+            }
+        }
+        
+        /**
+         * 2. Combine and Render UI based on latest data
+         */
+        function combineAndRender() {
+            scheduleDisplay.innerHTML = '';
+            
+            if (!meetingConfig) {
+                noSlotsMessage.classList.remove('hidden');
+                meetingDisplayTitle.textContent = "Synced Meeting Options (Your Local Time)";
+                // Data is missing, show the setup section for the host to fill out.
+                setupSection.classList.remove('hidden'); 
+                toggleSetupButton.classList.add('hidden'); // Hide toggle if no config exists
+                return;
+            }
+
+            // Update meeting title display
+            meetingDisplayTitle.textContent = meetingConfig.title || "Synced Meeting Options (Your Local Time)";
+
+            // Data exists, HIDE the setup section for all users initially.
+            // The host can toggle it with the button.
+            setupSection.classList.add('hidden');
+            toggleSetupButton.classList.remove('hidden'); // Show toggle button
+            toggleSetupButton.textContent = "[Edit Times]";
+            noSlotsMessage.classList.add('hidden');
+
+            const slots = [];
+            if (meetingConfig.slot1 && meetingConfig.slot1.iso) slots.push({ id: 'slot1', ...meetingConfig.slot1, color: 'border-green-500' });
+            if (meetingConfig.slot2 && meetingConfig.slot2.iso) slots.push({ id: 'slot2', ...meetingConfig.slot2, color: 'border-indigo-500' });
+
+            slots.forEach(slot => {
+                const start = new Date(slot.iso);
+                // Default meeting duration is 1 hour
+                const end = new Date(start.getTime() + 60 * 60 * 1000); 
+
+                // Format time for the user's local timezone
+                const localDate = new Intl.DateTimeFormat('en-US', { 
+                    year: 'numeric', 
+                    month: 'long', 
+                    day: 'numeric', 
+                    weekday: 'short' 
+                }).format(start);
+                
+                const localTime = new Intl.DateTimeFormat('en-US', { 
+                    hour: 'numeric', 
+                    minute: 'numeric', 
+                    timeZoneName: 'short' 
+                }).format(start);
+
+                // Get RSVP data for this slot
+                const count = rsvpData[slot.id] ? rsvpData[slot.id].count : 0;
+                const isAttending = rsvpData[slot.id] ? rsvpData[slot.id].isCurrentUserAttending : false;
+                
+                // Button text and style
+                const buttonText = isAttending ? "Attending (Change)" : "I'm Attending";
+                const buttonColor = isAttending ? "bg-red-500 hover:bg-red-600" : "bg-green-500 hover:bg-green-600";
+                
+                // Generate 'Add to Calendar' link
+                const calUrl = generateGoogleCalendarUrl(
+                    `${meetingConfig.title || 'AllMeet Sync'} - Option ${slot.id === 'slot1' ? 'A' : 'B'}`,
+                    `Time set by host in ${slot.timezone}. Please confirm the final agenda.\n\nOriginal Timezone: ${slot.timezone || 'N/A'}`,
+                    start,
+                    end
+                );
+
+                const html = `
+                    <div class="slot-card p-4 rounded-xl shadow bg-white ${slot.color} flex flex-col md:flex-row justify-between items-start md:items-center">
+                        <div class="mb-4 md:mb-0">
+                            <p class="text-xs font-bold text-gray-500 mb-1 uppercase">Option ${slot.id === 'slot1' ? 'A' : 'B'}</p>
+                            <div class="flex items-baseline mb-1">
+                                <span class="text-3xl font-bold text-gray-800 mr-2">${localTime}</span>
+                                <span class="text-lg text-gray-600">${localDate}</span>
+                            </div>
+                            <p class="text-sm text-gray-500">Host Timezone: ${slot.timezone || 'N/A'}</p>
+                            <p class="text-sm font-semibold text-indigo-700 mt-2">
+                                <span class="text-2xl font-extrabold mr-1">${count}</span> Participants interested
+                            </p>
+                        </div>
+                        <div class="flex flex-col space-y-2 w-full md:w-auto md:space-y-0 md:space-x-4 md:flex-row">
+                            <button data-slot-id="${slot.id}"
+                                class="rsvp-button inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-full shadow-sm text-white ${buttonColor} focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition duration-150">
+                                <svg class="-ml-1 mr-2 h-5 w-5" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path d="M9 2a1 1 0 000 2h2a1 1 0 100-2H9z"></path><path fill-rule="evenodd" d="M4 5a2 2 0 012-2 3 3 0 003 3h2a3 3 0 003-3 2 2 0 012 2v11a2 2 0 01-2 2H6a2 2 0 01-2-2V5zm3 4a1 1 0 000 2h.01a1 1 0 100-2H7zm3 0a1 1 0 000 2h.01a1 1 0 100-2H10zm3 0a1 1 0 000 2h.01a1 1 0 100-2H13z" clip-rule="evenodd"></path></svg>
+                                ${buttonText}
+                            </button>
+                            <a href="${calUrl}" target="_blank" 
+                                class="inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-full shadow-sm text-indigo-600 bg-indigo-100 hover:bg-indigo-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150">
+                                <svg class="-ml-1 mr-2 h-5 w-5" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clip-rule="evenodd"></path></svg>
+                                Add to Google Calendar
+                            </a>
+                        </div>
+                    </div>
+                `;
+                scheduleDisplay.insertAdjacentHTML('beforeend', html);
+            });
+            
+            // Re-attach RSVP button listeners after rendering
+            document.querySelectorAll('.rsvp-button').forEach(button => {
+                button.addEventListener('click', (e) => handleRSVP(e.currentTarget.dataset.slotId));
+            });
+        }
+
+        /**
+         * 3. Core Function: Generate Google Calendar Add URL
+         * @param {string} title - Event title
+         * @param {string} description - Event description
+         * @param {Date} startTime - Start time (Date object)
+         * @param {Date} endTime - End time (Date object)
+         * @returns {string} - Google Calendar URL
+         */
+        function generateGoogleCalendarUrl(title, description, startTime, endTime) {
+            // Google Calendar requires times in YYYYMMDDTHHMMSS format (UTC Z time)
+            const formatTime = (date) => {
+                const year = date.getUTCFullYear();
+                const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+                const day = String(date.getUTCDate()).padStart(2, '0');
+                const hours = String(date.getUTCHours()).padStart(2, '0');
+                const minutes = String(date.getUTCMinutes()).padStart(2, '0');
+                const seconds = String(date.getUTCSeconds()).padStart(2, '0');
+                return `${year}${month}${day}T${hours}${minutes}${seconds}Z`;
+            };
+
+            const dates = `${formatTime(startTime)}/${formatTime(endTime)}`;
+            const baseUrl = "https://calendar.google.com/calendar/render?action=TEMPLATE";
+
+            const params = new URLSearchParams({
+                text: title,
+                dates: dates,
+                details: description,
+                ctz: Intl.DateTimeFormat().resolvedOptions().timeZone
+            });
+
+            return `${baseUrl}&${params.toString()}`;
+        }
+
+        /**
+         * 4. Setup Firestore Listeners (V8 Syntax)
+         */
+        function setupFirestoreListeners() {
+            if (!db || !userId) {
+                console.warn("Firestore or UserId not initialized. Cannot set up listeners.");
+                return;
+            }
+
+            // Listener for Meeting Configuration (V8 doc path and onSnapshot)
+            db.doc(MEETING_SLOTS_DOC_PATH).onSnapshot((docSnap) => {
+                if (docSnap.exists) {
+                    meetingConfig = docSnap.data();
+                } else {
+                    meetingConfig = null;
+                }
+                combineAndRender();
+            }, (error) => {
+                console.error("Failed to listen for meeting configuration:", error);
+                showError("Real-time config sync failed. Please check network.");
+            });
+            
+            // Listener for RSVPs (Participation Count - V8 Collection onSnapshot)
+            db.collection(RSVP_COLLECTION_PATH).onSnapshot((snapshot) => {
+                const newRsvpData = {};
+                let count1 = 0;
+                let count2 = 0;
+
+                snapshot.docs.forEach(doc => {
+                    const data = doc.data();
+                    const slotId = data.slotId;
+                    
+                    if (slotId === 'slot1') {
+                        count1++;
+                    } else if (slotId === 'slot2') {
+                        count2++;
+                    }
+
+                    // Check if current user is attending this slot
+                    if (doc.id === userId) {
+                        newRsvpData.currentUserSlotId = slotId;
+                    }
+                });
+                
+                // Aggregate final counts and status for current user
+                rsvpData = {
+                    'slot1': {
+                        count: count1,
+                        isCurrentUserAttending: newRsvpData.currentUserSlotId === 'slot1'
+                    },
+                    'slot2': {
+                        count: count2,
+                        isCurrentUserAttending: newRsvpData.currentUserSlotId === 'slot2'
+                    }
+                };
+                
+                combineAndRender();
+            }, (error) => {
+                console.error("Failed to listen for RSVPs:", error);
+                showError("Real-time RSVP sync failed. Please check network.");
+            });
+        }
+
+        /**
+         * 5. Handle RSVP Button Click (V8 Syntax)
+         * @param {string} slotId - 'slot1' or 'slot2'
+         */
+        async function handleRSVP(slotId) {
+            if (!userId) {
+                console.error("Authentication is not complete. Please wait for the User ID to load.");
+                return;
+            }
+            if (!db) return;
+
+            // Use the current user's ID as the document ID for their RSVP
+            const userRsvpRef = db.collection(RSVP_COLLECTION_PATH).doc(userId);
+            
+            // Check current status
+            const isAttendingThisSlot = rsvpData[slotId]?.isCurrentUserAttending || false;
+            
+            try {
+                if (isAttendingThisSlot) {
+                    // V8 delete syntax
+                    await userRsvpRef.delete();
+                    console.log(`User ${userId} cancelled RSVP for ${slotId}`);
+                } else {
+                    // V8 set syntax - Using a standard Date object for timestamp
+                    await userRsvpRef.set({
+                        slotId: slotId,
+                        timestamp: new Date() 
+                    });
+                    console.log(`User ${userId} RSVP'd for ${slotId}`);
+                }
+            } catch (error) {
+                console.error("Failed to update RSVP:", error);
+                showError(`Failed to update attendance: ${error.message}`);
+            }
+            // The UI will be automatically updated by the onSnapshot listener.
+        }
+
+
+        /**
+         * 6. Setup Form Submission Listener (Host Operation - V8 Syntax)
+         */
+        function setupFormListener() {
+            scheduleForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const saveButton = document.getElementById('save-button');
+                saveButton.disabled = true;
+                saveButton.textContent = 'Saving...';
+
+                try {
+                    const meetingTitle = document.getElementById('meeting-title').value;
+                    const slot1Local = document.getElementById('slot1-time').value;
+                    const slot2Local = document.getElementById('slot2-time').value;
+
+                    if (!meetingTitle || !slot1Local || !slot2Local) {
+                        showError("Please fill in the meeting title and both time slots!"); 
+                        saveButton.disabled = false;
+                        saveButton.textContent = 'Save & Sync Times';
+                        return;
+                    }
+
+                    // Convert local inputs to Date objects, then to ISO 8601 string (includes timezone info)
+                    const date1 = new Date(slot1Local);
+                    const date2 = new Date(slot2Local);
+
+                    // Get the user's current timezone name
+                    const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+                    const newSlots = {
+                        title: meetingTitle,
+                        slot1: {
+                            iso: date1.toISOString(),
+                            timezone: userTimezone
+                        },
+                        slot2: {
+                            iso: date2.toISOString(),
+                            timezone: userTimezone
+                        }
+                    };
+                    
+                    // V8 set syntax
+                    await db.doc(MEETING_SLOTS_DOC_PATH).set(newSlots); 
+
+                    console.log("Meeting times successfully saved.");
+                    // Clear any visible error message on success
+                    errorMessage.classList.add('hidden');
+                    
+                    // After saving, hide the setup form again
+                    setupSection.classList.add('hidden');
+                    toggleSetupButton.textContent = "[Edit Times]";
+
+                } catch (error) {
+                    console.error("Failed to save data:", error);
+                    showError(`Failed to save meeting times: ${error.message}`);
+                } finally {
+                    saveButton.disabled = false;
+                    saveButton.textContent = 'Save & Sync Times';
+                }
+            });
+        }
+
+        // Start the application
+        window.onload = initFirebase;
+    </script>
+</body>
+</html>
